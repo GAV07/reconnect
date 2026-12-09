@@ -77,6 +77,27 @@ def _upsert_record(
         cloud_session.add(obj)
 
 
+PIPELINE_FIELDS = ("acquisition_role", "pipeline_stage", "pipeline_notes", "pipeline_updated_at")
+
+
+def _keep_newer_cloud_fields(cloud_conn: Optional[Connection], data: dict[str, Any]) -> None:
+    """Drop fields from a push payload when the cloud copy was edited more recently.
+
+    Pipeline fields and last_contacted_at can be changed in the cloud (the Reconnect
+    MCP connector). Push runs before pull, so without this a push would overwrite
+    those edits with older local values before pull could bring them down.
+    """
+    if cloud_conn is None:
+        return
+    cloud_ts, local_ts = cloud_conn.pipeline_updated_at, data.get("pipeline_updated_at")
+    if cloud_ts and (local_ts is None or cloud_ts > local_ts):
+        for field in PIPELINE_FIELDS:
+            data.pop(field, None)
+    cloud_contacted, local_contacted = cloud_conn.last_contacted_at, data.get("last_contacted_at")
+    if cloud_contacted and (local_contacted is None or cloud_contacted > local_contacted):
+        data.pop("last_contacted_at", None)
+
+
 def _get_sync_metadata(session: Session) -> SyncMetadata:
     """Get or create the singleton SyncMetadata row."""
     meta = session.get(SyncMetadata, 1)
@@ -168,6 +189,7 @@ def push_to_cloud() -> dict[str, Any]:
 
                 for conn in connections:
                     data = _record_to_dict(conn, CONNECTION_SYNC_FIELDS)
+                    _keep_newer_cloud_fields(cloud_session.get(Connection, conn.id), data)
                     _upsert_record(cloud_session, Connection, data)
                     stats["connections"] += 1
 

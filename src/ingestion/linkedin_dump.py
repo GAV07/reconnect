@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from openai import OpenAI
-from sqlmodel import select
+from sqlmodel import func, select
 from thefuzz import fuzz
 
 from src.config import settings
@@ -221,10 +221,19 @@ def parse_connections_csv(
     except csv.Error:
         dialect = csv.excel
 
-    reader = csv.DictReader(f, dialect=dialect)
+    rows = list(csv.DictReader(f, dialect=dialect))
+
+    # Every profile URL in this export. A local connection whose URL is not
+    # in here, but whose name matches a row, most likely changed their
+    # LinkedIn vanity URL, so update it in place rather than duplicate it.
+    export_urls = {
+        clean_linkedin_url(get_column_value(r, "URL", "Profile URL", "LinkedIn URL"))
+        for r in rows
+    }
+    export_urls.discard(None)
 
     with get_session() as session:
-        for row in reader:
+        for row in rows:
             first_name = get_column_value(row, "First Name", "FirstName")
             last_name = get_column_value(row, "Last Name", "LastName")
             name = f"{first_name} {last_name}".strip()
@@ -251,9 +260,18 @@ def parse_connections_csv(
                 existing = session.exec(
                     select(Connection).where(Connection.email == email)
                 ).first()
+            if not existing and linkedin_url:
+                same_name = session.exec(
+                    select(Connection).where(func.lower(Connection.name) == name.lower())
+                ).all()
+                stale = [c for c in same_name if c.linkedin_url not in export_urls]
+                if len(stale) == 1:
+                    existing = stale[0]
 
             if existing:
                 # Update existing connection
+                if linkedin_url:
+                    existing.linkedin_url = linkedin_url
                 existing.name = name
                 existing.email = email or existing.email
                 existing.current_role = position or existing.current_role
@@ -867,6 +885,29 @@ def parse_profile_csv(path: Path) -> dict:
     return result
 
 
+def save_user_content(contents: list[UserContent]) -> int:
+    """Save the user's posts, skipping ones already stored. Returns the number saved."""
+    if not contents:
+        return 0
+
+    with get_session() as session:
+        seen = {
+            tuple(r)
+            for r in session.exec(
+                select(UserContent.content_type, UserContent.content_text, UserContent.posted_at)
+            ).all()
+        }
+        saved = 0
+        for content in contents:
+            key = (content.content_type, content.content_text, content.posted_at)
+            if key in seen:
+                continue
+            seen.add(key)
+            session.add(content)
+            saved += 1
+    return saved
+
+
 def save_engagement_signals(signals: list[EngagementSignal]) -> int:
     """
     Save engagement signals to database and link to connections.
@@ -874,16 +915,37 @@ def save_engagement_signals(signals: list[EngagementSignal]) -> int:
     Args:
         signals: List of EngagementSignal objects
 
+    Signals already in the database (same type, name, date and snippet) are
+    skipped, so re-importing an export doesn't duplicate them.
+
     Returns:
-        Number of signals saved
+        Number of new signals saved
     """
     if not signals:
         return 0
 
     saved = 0
 
+    def key(s):
+        return (s.signal_type, s.connection_name, s.signal_date, s.content_snippet)
+
     with get_session() as session:
+        seen = {
+            tuple(r)
+            for r in session.exec(
+                select(
+                    EngagementSignal.signal_type,
+                    EngagementSignal.connection_name,
+                    EngagementSignal.signal_date,
+                    EngagementSignal.content_snippet,
+                )
+            ).all()
+        }
         for signal in signals:
+            if key(signal) in seen:
+                continue
+            seen.add(key(signal))
+
             # Try to link to a connection
             connection = fuzzy_match_connection(signal.connection_name, session)
             if connection:
@@ -1113,11 +1175,7 @@ def import_linkedin_dump(
         # Parse user's own posts/shares
         if dump.shares_path:
             shares = parse_shares_csv(dump.shares_path)
-            if shares:
-                with get_session() as session:
-                    for content in shares:
-                        session.add(content)
-                    result.user_content_created = len(shares)
+            result.user_content_created = save_user_content(shares)
 
         # Update batch with results
         with get_session() as session:
@@ -1293,16 +1351,21 @@ def import_linkedin_folder(
             "reactions_path": "Reactions.csv",
             "comments_path": "Comments.csv",
             "shares_path": "Shares.csv",
-            "endorsements_received_path": "Endorsements_Received.csv",
-            "endorsements_given_path": "Endorsements_Given.csv",
+            # Newer exports name these Endorsement_{Received,Given}_Info.csv
+            "endorsements_received_path": ("Endorsements_Received.csv", "Endorsement_Received_Info.csv"),
+            "endorsements_given_path": ("Endorsements_Given.csv", "Endorsement_Given_Info.csv"),
             "recommendations_received_path": "Recommendations_Received.csv",
             "recommendations_given_path": "Recommendations_Given.csv",
         }
 
-        for attr, filename in file_mappings.items():
-            filepath = folder_path / filename
-            if filepath.exists():
-                setattr(dump, attr, filepath)
+        for attr, filenames in file_mappings.items():
+            if isinstance(filenames, str):
+                filenames = (filenames,)
+            for filename in filenames:
+                filepath = folder_path / filename
+                if filepath.exists():
+                    setattr(dump, attr, filepath)
+                    break
 
         # Parse connections
         if dump.connections_path:
@@ -1373,11 +1436,7 @@ def import_linkedin_folder(
 
         if dump.shares_path:
             shares = parse_shares_csv(dump.shares_path)
-            if shares:
-                with get_session() as session:
-                    for content in shares:
-                        session.add(content)
-                    result.user_content_created = len(shares)
+            result.user_content_created = save_user_content(shares)
 
         # Update batch
         with get_session() as session:

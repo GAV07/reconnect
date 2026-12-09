@@ -13,7 +13,10 @@ class Settings(BaseSettings):
     database_path: str = "data/reconnect.db"
     database_mode: str = "local"  # "local" | "cloud"
 
-    # Supabase (cloud sync)
+    # Cloud Postgres for sync (Railway). Takes precedence over supabase_db_url.
+    cloud_db_url: str = ""  # e.g. "postgresql://postgres:pw@<proxy>.proxy.rlwy.net:<port>/railway"
+
+    # Supabase (legacy cloud sync; project no longer reachable)
     supabase_db_url: str = ""  # e.g. "postgresql://postgres:pw@db.xxx.supabase.co:5432/postgres"
     supabase_project_url: str = ""  # e.g. "https://dxaewlecrkcttfziguer.supabase.co"
     supabase_anon_key: str = ""  # For PostgREST access from PWA

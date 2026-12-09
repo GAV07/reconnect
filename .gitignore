@@ -79,3 +79,6 @@ com.reconnect.daily-pipeline.plist
 
 # Claude Code local settings (may contain secrets in allow-list)
 .claude/settings.local.json
+
+# Packaged skill uploads (built from skills/<name>/)
+skills/*.zip

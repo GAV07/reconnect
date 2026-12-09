@@ -344,9 +344,20 @@ def sync():
     pass
 
 
+@sync.command("bootstrap")
+def sync_bootstrap():
+    """Copy the whole local DB into an empty cloud DB (one-time setup)."""
+    from src.sync.bootstrap import bootstrap_cloud
+
+    print("[Sync] Copying local database to cloud...", flush=True)
+    copied = bootstrap_cloud()
+    for table, n in copied.items():
+        print(f"  {table}: {n}")
+
+
 @sync.command("push")
 def sync_push():
-    """Push local data to Supabase cloud."""
+    """Push local data to the cloud DB."""
     from src.sync.push import push_to_cloud
 
     print("[Sync] Pushing to cloud...", flush=True)
@@ -356,7 +367,7 @@ def sync_push():
 
 @sync.command("pull")
 def sync_pull():
-    """Pull actions from Supabase cloud to local."""
+    """Pull actions from the cloud DB to local."""
     from src.sync.pull import pull_from_cloud
 
     print("[Sync] Pulling from cloud...", flush=True)

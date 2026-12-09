@@ -51,6 +51,7 @@ def pull_from_cloud() -> dict[str, Any]:
     stats = {
         "queue_items_updated": 0,
         "contacts_updated": 0,
+        "pipeline_updated": 0,
         "outreach_logs_pulled": 0,
         "feedback_pulled": 0,
         "preferences_pulled": 0,
@@ -123,6 +124,21 @@ def pull_from_cloud() -> dict[str, Any]:
                 "latest_signal": conn.latest_signal,
                 "cadence_due_at": conn.cadence_due_at,
             })
+
+        # 3b. Pull pipeline edits made in the cloud (Reconnect MCP connector)
+        pipeline_query = select(Connection).where(Connection.pipeline_updated_at.is_not(None))
+        if last_pull_at:
+            pipeline_query = pipeline_query.where(Connection.pipeline_updated_at > last_pull_at)
+        pipeline_data = [
+            {
+                "id": conn.id,
+                "acquisition_role": conn.acquisition_role,
+                "pipeline_stage": conn.pipeline_stage,
+                "pipeline_notes": conn.pipeline_notes,
+                "pipeline_updated_at": conn.pipeline_updated_at,
+            }
+            for conn in cloud_session.exec(pipeline_query).all()
+        ]
 
         # 4. Pull UserFeedback entries created on cloud (e.g., via Edge Functions)
         feedback_query = select(UserFeedback)
@@ -258,6 +274,19 @@ def pull_from_cloud() -> dict[str, Any]:
                     if updated:
                         local_session.add(local_conn)
                         stats["contacts_updated"] += 1
+
+            # Apply pipeline edits when the cloud copy is newer
+            for p in pipeline_data:
+                local_conn = local_session.get(Connection, p["id"])
+                if local_conn and (
+                    local_conn.pipeline_updated_at is None
+                    or p["pipeline_updated_at"] > local_conn.pipeline_updated_at
+                ):
+                    for field, value in p.items():
+                        if field != "id":
+                            setattr(local_conn, field, value)
+                    local_session.add(local_conn)
+                    stats["pipeline_updated"] += 1
 
             # Apply feedback entries (insert if not exists)
             for fb_data in feedback_data:
