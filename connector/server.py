@@ -51,12 +51,12 @@ NOW_UTC = "(now() AT TIME ZONE 'utc')"  # columns are naive UTC timestamps
 
 INSTRUCTIONS = """\
 Reconnect holds the user's LinkedIn network (~5,600 contacts) with enrichment, \
-relationship scores, conversation history and a contract-acquisition pipeline.
+relationship scores, conversation history and a deal pipeline.
 
-The user is using their network to win program design, facilitation and impact \
-measurement contracts. Pipeline roles: "buyer" (could hire them) or "activator" \
-(could introduce them to buyers). Pipeline stages, in order: target, contacted, \
-responded, meeting, proposal, won, lost.
+Call get_my_profile for the user's role, goals and current projects, and judge \
+who matters against them. Pipeline roles: "buyer" (could commit capital, become \
+a client or join a deal) or "activator" (could introduce or advise). Pipeline \
+stages, in order: target, contacted, responded, meeting, proposal, won, lost.
 
 Use search_people for descriptive questions ("foundation program officers in \
 Houston"), find_contacts for exact filters, get_contact before drafting outreach, \
@@ -111,8 +111,9 @@ async def _contact_exists(conn: psycopg.AsyncConnection, contact_id: str) -> Opt
 async def search_people(query: str, limit: int = 15) -> dict:
     """Semantic search over the network by meaning, e.g. "ex-consultants now running
     foundations" or "people who post about impact measurement". Returns the best
-    matches with similarity scores. Only contacts with enriched profiles are indexed;
-    use find_contacts for exact filters (company, city, stage, dates)."""
+    matches with similarity scores. Every contact is indexed; enriched profiles carry
+    more detail (headline, about, career, skills). Use find_contacts for exact filters
+    (company, city, stage, dates)."""
     limit = _limit(limit)
     if not OPENAI_API_KEY:
         result = await find_contacts(text=query, limit=limit)
@@ -278,7 +279,7 @@ async def get_contact(contact_id: Optional[str] = None, name: Optional[str] = No
 
 @mcp.tool(annotations=READ)
 async def list_pipeline(stage: Optional[str] = None, acquisition_role: Optional[str] = None) -> dict:
-    """The contract-acquisition pipeline: counts per stage and the contacts in it
+    """The deal pipeline: counts per stage and the contacts in it
     (anyone with a stage or a buyer/activator role), optionally filtered by stage or
     role. Stages in order: target, contacted, responded, meeting, proposal, won, lost."""
     where, params = ["(c.pipeline_stage IS NOT NULL OR c.acquisition_role IS NOT NULL)"], {}
@@ -404,6 +405,7 @@ async def update_pipeline(
     pipeline_notes: Optional[str] = None,
 ) -> dict:
     """Set a contact's pipeline stage, buyer/activator role, or pipeline status note.
+    buyer = could commit capital, become a client or join a deal; activator = could introduce or advise.
     Only pass what should change. stage: target, contacted, responded, meeting,
     proposal, won, lost, or "none" to take them out of the pipeline. acquisition_role:
     buyer, activator, or "none". pipeline_notes replaces the current short status

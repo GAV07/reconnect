@@ -33,6 +33,8 @@ def _create_cloud_engine() -> Engine:
         settings.cloud_db_url,
         echo=settings.debug,
         pool_pre_ping=True,
+        # Fail fast instead of hanging when a network blocks the DB port
+        connect_args={"connect_timeout": 15},
     )
 
 

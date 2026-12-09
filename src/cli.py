@@ -84,8 +84,13 @@ def _print_pipeline_results(results: dict) -> None:
     if "enrich" in results:
         en = results["enrich"]
         print("\n[Enrichment]")
-        print(f"  Success: {en.get('success', 0)}")
-        print(f"  Failed: {en.get('failed', 0)}")
+        print(f"  Enriched: {en.get('success', 0)} of {en.get('planned', 0)} planned")
+        print(f"  Not on LinkedIn (retry in 90 days): {en.get('not_found', 0)}")
+        print(f"  Errors (backing off): {en.get('failed', 0)}")
+        for bucket, counts in (en.get("by_bucket") or {}).items():
+            print(f"    {bucket}: {counts.get('success', 0)} enriched")
+        if en.get("stopped"):
+            print(f"  Stopped early: {en['stopped']}")
 
     if "score" in results:
         sc = results["score"]
@@ -174,6 +179,26 @@ def contacts_score():
     print("\n[Scoring]")
     print(f"  Rescored: {result.get('rescored', 0)}")
     print(f"  Failed: {result.get('failed', 0)}")
+
+
+@contacts.command("prescore")
+@click.option("--all", "rescore_all", is_flag=True, help="Re-rate every contact (e.g. after your goals change)")
+def contacts_prescore(rescore_all):
+    """Pre-score contacts for goal fit (drives which ones get enriched)."""
+    from sqlalchemy import update
+
+    from src.database.engine import get_session, init_db
+    from src.database.models import Connection
+    from src.llm.prescoring import prescore_unscored_connections
+
+    init_db()
+    if rescore_all:
+        with get_session() as session:
+            session.exec(update(Connection).values(pre_score=None, pre_score_tier=None, pre_scored_at=None))
+    result = prescore_unscored_connections(use_llm=True)
+    print("\n[Pre-scoring]")
+    print(f"  Scored: {result.get('scored', 0)}  "
+          f"(tier 1: {result.get('tier1', 0)}, tier 2: {result.get('tier2', 0)}, tier 3: {result.get('tier3', 0)})")
 
 
 @contacts.command("stats")

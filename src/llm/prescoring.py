@@ -263,7 +263,9 @@ Be selective - most contacts should score 30-60. Reserve 80+ for exceptional mat
             response = client.chat.completions.create(
                 model=settings.openai_model,
                 messages=[{"role": "user", "content": prompt}],
-                max_tokens=500,
+                # ~15 tokens per entry; 500 truncated the JSON for 50 contacts and every
+                # batch silently fell back to rule-based scores
+                max_tokens=30 * len(batch) + 200,
                 temperature=0.3,
                 response_format={"type": "json_object"},
             )
@@ -348,32 +350,3 @@ def prescore_unscored_connections(
                 stats[f"tier{result.tier}"] += 1
 
     return stats
-
-
-def get_tier1_connections(limit: int = 10) -> list[Connection]:
-    """
-    Get top pre-scored connections ready for enrichment.
-
-    Args:
-        limit: Max number to return
-
-    Returns:
-        List of tier-1 connections sorted by pre_score descending
-    """
-    with get_session() as session:
-        connections = session.exec(
-            select(Connection)
-            .where(Connection.pre_score_tier == 1)
-            .where(Connection.enriched_at.is_(None))  # Not yet enriched
-            .where(Connection.linkedin_url.isnot(None))  # Has LinkedIn URL
-            .order_by(Connection.pre_score.desc())
-            .limit(limit)
-        ).all()
-
-        # Detach from session
-        result = []
-        for conn in connections:
-            _ = conn.id, conn.name, conn.pre_score
-            result.append(conn)
-
-        return result

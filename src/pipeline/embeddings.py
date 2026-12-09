@@ -40,12 +40,9 @@ def generate_embeddings(force: bool = False) -> dict:
 
     with get_session() as session:
         # Step 1: Generate profile_text for contacts that need it
-        if force:
-            candidates = session.exec(select(Connection)).all()
-        else:
-            candidates = session.exec(
-                select(Connection).where(Connection.enriched_at.isnot(None))
-            ).all()
+        # Every contact gets a searchable profile; enrichment just makes it richer
+        # (a changed profile_text is re-embedded automatically).
+        candidates = session.exec(select(Connection)).all()
 
         needs_embedding = []
         for conn in candidates:

@@ -4,10 +4,10 @@ Orchestrates the full daily workflow:
 1. Import the latest LinkedIn export (explicit path, or auto-detected in Downloads)
 2. Update the user profile from the export (explicit path only)
 3. Pre-score un-scored contacts
-4. Enrich top tier-1 (then tier-2) contacts via RapidAPI (budgeted)
+4. Enrich the day's contacts via RapidAPI, in enrichment_planner order (budgeted)
 5. Full-score enriched contacts
 6. Generate the outreach queue, backfill enrichment columns, build embeddings
-7. Score data completeness and plan tomorrow's enrichment
+7. Score data completeness
 8. Sync to the cloud DB (Railway) when CLOUD_DB_URL is set
 
 The cloud DB is what the Reconnect MCP connector (connector/) serves to Claude.
@@ -51,7 +51,7 @@ def run_daily_pipeline(
     Args:
         linkedin_dump_path: Optional path to LinkedIn export ZIP
         user_name: User's name for message direction detection
-        skip_enrichment: Skip Apify enrichment step
+        skip_enrichment: Skip the RapidAPI enrichment step
         skip_queue_generation: Skip queue generation step
         enrich_budget: Max contacts to enrich (default: settings.daily_enrich_budget)
         queue_size: Max queue items to generate (default: settings.daily_queue_size)
@@ -146,39 +146,29 @@ def run_daily_pipeline(
         results["prescore"] = prescore_result
         steps_completed.append("prescore")
 
-        # Step 4: Enrich top tier-1 contacts (unless skipped)
+        # Step 4: Enrich the day's contacts, in planner order (unless skipped)
         if not skip_enrichment:
-            from src.ingestion.rapidapi_linkedin import update_connection_from_profile
-            from src.llm.prescoring import get_tier1_connections
+            from src.ingestion.rapidapi_linkedin import EnrichmentError, enrich_connection
+            from src.pipeline.enrichment_planner import plan_enrichment
 
-            tier1 = get_tier1_connections(limit=enrich_budget)
-            enrich_results = {"success": 0, "failed": 0, "errors": []}
-
-            for conn in tier1:
+            plan = plan_enrichment(budget=enrich_budget)
+            enrich_results = {
+                "planned": len(plan), "success": 0, "not_found": 0, "failed": 0,
+                "by_bucket": {}, "stopped": None,
+            }
+            for item in plan:
                 try:
-                    if update_connection_from_profile(conn.id):
-                        enrich_results["success"] += 1
-                    else:
-                        enrich_results["failed"] += 1
-                except Exception as e:
-                    enrich_results["failed"] += 1
-                    enrich_results["errors"].append(f"{conn.name}: {str(e)[:50]}")
-
-            # Step 4b: If budget remains, enrich top tier-2 contacts
-            remaining_budget = enrich_budget - len(tier1)
-            tier2_enriched = []
-            if remaining_budget > 0:
-                tier2 = _get_tier2_connections(limit=remaining_budget)
-                for conn in tier2:
-                    try:
-                        if update_connection_from_profile(conn.id):
-                            enrich_results["success"] += 1
-                            tier2_enriched.append(conn)
-                        else:
-                            enrich_results["failed"] += 1
-                    except Exception as e:
-                        enrich_results["failed"] += 1
-                        enrich_results["errors"].append(f"{conn.name}: {str(e)[:50]}")
+                    outcome = enrich_connection(item["id"])
+                except EnrichmentError as e:
+                    # Missing key, bad key or quota: stop instead of burning through the list
+                    enrich_results["stopped"] = f"{e.kind}: {str(e)[:120]}"
+                    break
+                key = {"success": "success", "not_found": "not_found"}.get(outcome, "failed")
+                enrich_results[key] += 1
+                bucket = enrich_results["by_bucket"].setdefault(
+                    item["bucket"], {"success": 0, "not_found": 0, "failed": 0}
+                )
+                bucket[key] += 1
 
             results["enrich"] = enrich_results
             steps_completed.append("enrich")
@@ -277,21 +267,7 @@ def run_daily_pipeline(
             )
             results["data_completeness"] = {"error": str(dc_error)}
 
-        # Step 8: Plan tomorrow's enrichment budget
-        try:
-            from src.pipeline.enrichment_planner import plan_enrichment
-
-            enrichment_plan = plan_enrichment()
-            results["enrichment_plan"] = enrichment_plan
-            steps_completed.append("enrichment_plan")
-        except Exception as ep_error:
-            import logging
-            logging.getLogger(__name__).warning(
-                "Enrichment planning failed (non-fatal): %s", ep_error
-            )
-            results["enrichment_plan"] = {"error": str(ep_error)}
-
-        # Step 9: Sync to the cloud DB (Railway) when configured
+        # Step 8: Sync to the cloud DB (Railway) when configured
         if settings.cloud_db_url:
             try:
                 from src.sync.runner import run_sync
@@ -401,31 +377,3 @@ def get_pipeline_stats() -> dict:
             "last_run": last_run.started_at if last_run else None,
             "last_status": last_run.status if last_run else None,
         }
-
-
-def _get_tier2_connections(limit: int = 20) -> list[Connection]:
-    """
-    Get top tier-2 connections for overflow enrichment when tier-1 budget remains.
-
-    Args:
-        limit: Max number to return
-
-    Returns:
-        List of tier-2 connections sorted by pre_score descending
-    """
-    with get_session() as session:
-        connections = session.exec(
-            select(Connection)
-            .where(Connection.pre_score_tier == 2)
-            .where(Connection.enriched_at.is_(None))
-            .where(Connection.linkedin_url.isnot(None))
-            .order_by(Connection.pre_score.desc())
-            .limit(limit)
-        ).all()
-
-        result = []
-        for conn in connections:
-            _ = conn.id, conn.name, conn.pre_score
-            result.append(conn)
-
-        return result

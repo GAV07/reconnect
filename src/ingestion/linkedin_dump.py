@@ -139,11 +139,18 @@ def parse_linkedin_date(date_str: str) -> Optional[datetime]:
         return None
 
     date_str = date_str.strip()
+    # Messages and endorsements end in " UTC" (e.g. "2026-11-04 22:54:01 UTC"); values are UTC already
+    for suffix in (" UTC", "Z"):
+        if date_str.endswith(suffix):
+            date_str = date_str[: -len(suffix)].strip()
     formats = [
         "%d %b %Y",  # 15 Jan 2024
         "%b %d, %Y",  # Jan 15, 2024
         "%Y-%m-%d",  # 2024-01-15
-        "%Y-%m-%d %H:%M:%S",  # 2024-01-15 10:30:00
+        "%Y-%m-%d %H:%M:%S",  # 2024-01-15 10:30:00 (messages, reactions, comments)
+        "%Y-%m-%dT%H:%M:%S",  # 2024-01-15T10:30:00
+        "%Y/%m/%d %H:%M:%S",  # 2024/01/15 10:30:00 (endorsements)
+        "%m/%d/%y, %I:%M %p",  # 06/20/18, 06:14 PM (recommendations)
         "%m/%d/%Y",  # 01/15/2024
         "%d/%m/%Y",  # 15/01/2024
     ]

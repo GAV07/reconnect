@@ -17,7 +17,7 @@ LinkedIn export ──> local pipeline (SQLite) ──sync──> Railway Postgr
 | `src/sync/` | Push to and pull from the cloud DB, plus one-time `bootstrap` of an empty cloud DB |
 | `src/database/` | SQLModel models and engines (local SQLite, cloud Postgres) |
 | `connector/` | Remote MCP server (streamable HTTP) deployed on Railway |
-| `skills/reconnect/` | Skill that teaches Claude the contract-acquisition workflow and the connector's tools |
+| `skills/reconnect/` | Skill that teaches Claude the networking workflow and the connector's tools |
 | `com.reconnect.daily-pipeline.plist.template` | macOS LaunchAgent to run the pipeline daily |
 
 ## Setup
@@ -48,6 +48,7 @@ reconnect pipeline run --dump path/to/LinkedInDataExport.zip   # explicit zip, a
 ```
 
 Other commands: `reconnect contacts stats`, `reconnect queue stats`, `reconnect search embed`, `reconnect sync push|pull`.
+After changing your goals in the profile, run `reconnect contacts prescore --all` to re-rate everyone's fit (about 112 batched gpt-4o-mini calls).
 
 ### Scheduling (macOS)
 
@@ -83,7 +84,7 @@ The endpoint is `https://<domain>/mcp/<CONNECTOR_TOKEN>`, and that URL is the on
 ## Scoring
 
 - **Pre-score:** rule-based signals (title, company, profile completeness, message history, fit with your profile) plus a batched LLM pass. Contacts are sorted into tiers that decide who gets enriched.
-- **Enrichment:** RapidAPI LinkedIn profiles for the top tiers, within `DAILY_ENRICH_BUDGET`.
+- **Enrichment:** RapidAPI LinkedIn profiles, `DAILY_ENRICH_BUDGET` a day, chosen in this order: deal-pipeline contacts, new connections (90 days), people you've messaged or engaged with, best goal fit, then a ~10% refresh of stale high-value profiles. Profiles LinkedIn can't find are retried after 90 days, not daily (`src/pipeline/enrichment_planner.py`).
 - **Full score:** an LLM rubric over the enriched profile, weighted by your goals and stored preferences.
 
 ## Configuration
@@ -96,7 +97,7 @@ Set these in `.env`. See `.env.example` for the full list.
 | `CLOUD_DB_URL` | none | Cloud Postgres the pipeline syncs to |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | `gpt-4o-mini` | Scoring, summaries, embeddings |
 | `RAPIDAPI_KEY` | none | LinkedIn profile enrichment |
-| `DAILY_ENRICH_BUDGET` | `30` | Max contacts enriched per run |
+| `DAILY_ENRICH_BUDGET` | `60` | Max contacts enriched per run (order: `src/pipeline/enrichment_planner.py`) |
 | `DAILY_QUEUE_SIZE` | `20` | Max outreach queue items per run |
 | `MIN_QUEUE_SCORE` | `40` | Minimum reconnect score to enter the queue |
 | `LINKEDIN_DATA_FOLDER`, `LINKEDIN_EXPORT_PATTERN` | `~/Downloads`, `*LinkedIn*Export*` | Where auto-import looks |

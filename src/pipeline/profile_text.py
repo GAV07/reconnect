@@ -105,8 +105,8 @@ def build_profile_text(connection: "Connection") -> str:
         parts.append(f"Notes: {connection.notes[:200]}")
 
     text = "\n".join(parts)
-    # Only return if we have meaningful content beyond just a name
-    return text if len(parts) >= 3 else ""
+    # Name plus a role/company is enough to be findable; a bare name is not
+    return text if len(parts) >= 3 or (len(parts) >= 2 and role_line) else ""
 
 
 def _build_role_line(connection: "Connection") -> str:

@@ -378,3 +378,20 @@ class UserPreference(SQLModel, table=True):
     pref_value: Optional[str] = None
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class EnrichmentAttempt(SQLModel, table=True):
+    """Last enrichment attempt per contact, so dead or failing URLs aren't retried daily.
+
+    Local bookkeeping for the pipeline; not synced to the cloud.
+    """
+
+    __tablename__ = "enrichment_attempts"
+
+    connection_id: str = Field(primary_key=True, foreign_key="connections.id")
+    linkedin_url: Optional[str] = None  # URL that was tried; a new URL allows an immediate retry
+    attempts: int = Field(default=0)  # Consecutive failures
+    last_status: Optional[str] = None  # "success" | "not_found" | "error"
+    last_error: Optional[str] = Field(default=None, sa_column=Column(Text))
+    last_attempt_at: Optional[datetime] = None
+    retry_after: Optional[datetime] = Field(default=None, index=True)

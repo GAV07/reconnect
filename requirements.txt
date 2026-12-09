@@ -1,9 +1,9 @@
-click>=8.0.0
-sqlmodel>=0.0.14
-sqlalchemy>=2.0.0
-openai>=1.10.0
-pydantic>=2.5.0
-pydantic-settings>=2.1.0
+click>=8.0.0,<9
+sqlmodel>=0.0.14,<0.0.32
+sqlalchemy>=2.0.0,<2.1
+openai>=1.10.0,<3
+pydantic>=2.5.0,<2.13
+pydantic-settings>=2.1.0,<2.13
 python-dotenv>=1.0.0
 requests>=2.31.0
 thefuzz>=0.22.0

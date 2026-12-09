@@ -4,12 +4,14 @@ version = "0.1.0"
 description = "LinkedIn network pipeline and MCP connector for working your network with Claude"
 requires-python = ">=3.11"
 dependencies = [
-    "click>=8.0.0",
-    "sqlmodel>=0.0.14",
-    "sqlalchemy>=2.0.0",
-    "openai>=1.10.0",
-    "pydantic>=2.5.0",
-    "pydantic-settings>=2.1.0",
+    # Upper bounds: newer sqlmodel (0.0.32+) rejects the naive UTC datetimes used throughout,
+    # and sqlalchemy 2.1 / openai 3 are untested here.
+    "click>=8.0.0,<9",
+    "sqlmodel>=0.0.14,<0.0.32",
+    "sqlalchemy>=2.0.0,<2.1",
+    "openai>=1.10.0,<3",
+    "pydantic>=2.5.0,<2.13",
+    "pydantic-settings>=2.1.0,<2.13",
     "python-dotenv>=1.0.0",
     "thefuzz>=0.22.0",
     "psycopg2-binary>=2.9.0",

@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     rapidapi_key: str = ""
 
     # Pipeline settings
-    daily_enrich_budget: int = 30  # Max contacts to enrich per day
+    daily_enrich_budget: int = 60  # Max contacts to enrich per day (see enrichment_planner)
     daily_queue_size: int = 20  # Max contacts to add to outreach queue
     prescore_batch_size: int = 50  # Contacts per LLM batch call
     min_queue_score: int = 40  # Minimum reconnect_score to enter outreach queue
