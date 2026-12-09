@@ -6,7 +6,6 @@ expired re-enter the daily queue alongside fresh scored candidates.
 Requirements: CAD-02, CAD-03
 """
 
-import pytest
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
@@ -201,7 +200,6 @@ class TestCadenceRequeue:
         from sqlmodel import create_engine, SQLModel, Session
         from src.database.models import Connection, OutreachQueueItem
         import src.pipeline.queue_generator as qg
-        from contextlib import contextmanager
 
         engine = create_engine("sqlite:///:memory:")
         SQLModel.metadata.create_all(engine)
@@ -244,7 +242,6 @@ class TestCadenceRequeue:
         from sqlmodel import create_engine, SQLModel, Session
         from src.database.models import Connection, UserProfile
         import src.pipeline.queue_generator as qg
-        from contextlib import contextmanager
 
         engine = create_engine("sqlite:///:memory:")
         SQLModel.metadata.create_all(engine)

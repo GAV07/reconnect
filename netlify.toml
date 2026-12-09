@@ -1,8 +1,0 @@
-[build]
-  command = "echo 'Static site - no build step'"
-  publish = "pwa"
-
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200

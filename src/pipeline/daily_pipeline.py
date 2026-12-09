@@ -1,15 +1,16 @@
 """Daily pipeline for Reconnect.
 
 Orchestrates the full daily workflow:
-1. Import LinkedIn dump (if provided)
-2. Auto-update UserProfile from LinkedIn data
+1. Import the latest LinkedIn export (explicit path, or auto-detected in Downloads)
+2. Update the user profile from the export (explicit path only)
 3. Pre-score un-scored contacts
-4. Enrich top N from tier 1 via Apify (budgeted)
+4. Enrich top tier-1 (then tier-2) contacts via RapidAPI (budgeted)
 5. Full-score enriched contacts
-6. Generate outreach queue
-7. Sync to cloud (if Supabase configured)
+6. Generate the outreach queue, backfill enrichment columns, build embeddings
+7. Score data completeness and plan tomorrow's enrichment
+8. Sync to the cloud DB (Railway) when CLOUD_DB_URL is set
 
-Note: Email finding via Hunter.io is available as a separate manual step in the UI.
+The cloud DB is what the Reconnect MCP connector (connector/) serves to Claude.
 """
 
 from dataclasses import dataclass, field
@@ -138,56 +139,6 @@ def run_daily_pipeline(
                 update_user_profile_from_dump(dump)
                 steps_completed.append("profile_update")
 
-        # Step 2b: Check for goals rescore trigger
-        # When user changes goals in the PWA, a UserPreference row with
-        # pref_type="rescore_trigger" is written. We batch-clear scored_at
-        # on up to 10 contacts per run so they get rescored with the new goals.
-        # The trigger row is deleted once all affected contacts are rescored.
-        try:
-            from src.database.models import UserPreference
-            with get_session() as session:
-                trigger = session.exec(
-                    select(UserPreference)
-                    .where(UserPreference.pref_type == "rescore_trigger")
-                    .where(UserPreference.pref_key == "goals_updated_at")
-                ).first()
-
-                if trigger and trigger.pref_value:
-                    from datetime import datetime as dt
-                    trigger_ts = dt.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-
-                    # Find contacts scored before goals changed
-                    stale = session.exec(
-                        select(Connection)
-                        .where(Connection.scored_at.isnot(None))
-                        .where(Connection.scored_at < trigger_ts)
-                        .limit(10)
-                    ).all()
-
-                    if stale:
-                        for conn in stale:
-                            conn.scored_at = None
-                        session.commit()
-                        results["rescore_cleared"] = len(stale)
-                        import logging as _log
-                        _log.getLogger(__name__).info(
-                            "Goals rescore: cleared scored_at on %d contacts (batch)", len(stale)
-                        )
-                    else:
-                        # All contacts rescored — remove trigger
-                        session.delete(trigger)
-                        session.commit()
-                        results["rescore_trigger_cleared"] = True
-                        import logging as _log
-                        _log.getLogger(__name__).info(
-                            "Goals rescore: all contacts rescored, trigger removed"
-                        )
-
-                    steps_completed.append("rescore_trigger")
-        except Exception as e:
-            import logging as _log
-            _log.getLogger(__name__).warning("Goals rescore trigger check failed: %s", e)
-
         # Step 3: Pre-score un-scored contacts
         from src.llm.prescoring import prescore_unscored_connections
 
@@ -260,13 +211,9 @@ def run_daily_pipeline(
         results["score"] = score_results
         steps_completed.append("score")
 
-        # Note: cadence re-queuing (CAD-02, CAD-03) is integrated directly into
-        # generate_daily_queue() rather than being a separate pipeline step.
-        # Contacts with expired cadence_due_at are queried inside queue generation
-        # and compete for slots alongside fresh scored candidates (capped at 50%).
-        # One-day delay for goals changes is expected behavior (goals are stable
-        # networking objectives, not urgent requests) — pull sync runs at end of
-        # pipeline, so new goals take effect on the NEXT day's scoring run.
+        # Note: cadence re-queuing is integrated into generate_daily_queue():
+        # contacts with expired cadence_due_at compete for slots alongside fresh
+        # scored candidates (capped at 50%).
 
         # Step 6: Generate outreach queue (unless skipped)
         if not skip_queue_generation:
@@ -330,21 +277,7 @@ def run_daily_pipeline(
             )
             results["data_completeness"] = {"error": str(dc_error)}
 
-        # Step 8: Process feedback signals → update scoring weights
-        try:
-            from src.pipeline.feedback_processor import process_feedback
-
-            feedback_result = process_feedback()
-            results["feedback"] = feedback_result
-            steps_completed.append("feedback")
-        except Exception as fb_error:
-            import logging
-            logging.getLogger(__name__).warning(
-                "Feedback processing failed (non-fatal): %s", fb_error
-            )
-            results["feedback"] = {"error": str(fb_error)}
-
-        # Step 9: Plan tomorrow's enrichment budget
+        # Step 8: Plan tomorrow's enrichment budget
         try:
             from src.pipeline.enrichment_planner import plan_enrichment
 
@@ -358,26 +291,8 @@ def run_daily_pipeline(
             )
             results["enrichment_plan"] = {"error": str(ep_error)}
 
-        # Step 10: Compute and save dashboard snapshot
-        try:
-            from src.services.dashboard_service import (
-                compute_dashboard_snapshot,
-                save_dashboard_snapshot,
-            )
-
-            snapshot = compute_dashboard_snapshot()
-            save_dashboard_snapshot(snapshot)
-            results["dashboard_snapshot"] = {"computed": True}
-            steps_completed.append("dashboard_snapshot")
-        except Exception as ds_error:
-            import logging
-            logging.getLogger(__name__).warning(
-                "Dashboard snapshot failed (non-fatal): %s", ds_error
-            )
-            results["dashboard_snapshot"] = {"error": str(ds_error)}
-
-        # Optional: sync to cloud if Supabase is configured
-        if settings.supabase_db_url:
+        # Step 9: Sync to the cloud DB (Railway) when configured
+        if settings.cloud_db_url:
             try:
                 from src.sync.runner import run_sync
 
@@ -400,41 +315,6 @@ def run_daily_pipeline(
                 )
                 results["sync"] = {"error": str(sync_error)}
 
-        # Send email digest (non-fatal) -- OAuth first, App Password fallback
-        from src.integrations.email_digest import send_digest_email
-        from src.integrations.gmail import is_gmail_configured, is_oauth_configured
-
-        email_configured = is_oauth_configured() or is_gmail_configured()
-        if email_configured:
-            try:
-                digest_result = send_digest_email(results)
-                results["email_digest"] = digest_result
-                if digest_result.get("sent"):
-                    steps_completed.append("email_digest")
-            except Exception as digest_error:
-                import logging
-                logging.getLogger(__name__).warning(
-                    "Email digest failed (non-fatal): %s", digest_error
-                )
-                results["email_digest"] = {"error": str(digest_error)}
-
-        # Send Telegram notification (non-fatal)
-        from src.integrations.telegram import is_telegram_configured, send_pipeline_notification
-
-        if is_telegram_configured():
-            try:
-                tg_ok = send_pipeline_notification(results)
-                results["telegram"] = {"sent": tg_ok}
-                if tg_ok:
-                    steps_completed.append("telegram")
-            except Exception as tg_error:
-                import logging
-
-                logging.getLogger(__name__).warning(
-                    "Telegram notification failed (non-fatal): %s", tg_error
-                )
-                results["telegram"] = {"error": str(tg_error)}
-
     except Exception as e:
         error_message = str(e)
         error_step = steps_completed[-1] if steps_completed else "init"
@@ -452,15 +332,6 @@ def run_daily_pipeline(
                 session.add(run)
 
         results["error"] = {"message": error_message, "step": error_step}
-
-        # Send failure alert via Telegram (non-fatal)
-        from src.integrations.telegram import is_telegram_configured, send_failure_notification
-
-        if is_telegram_configured():
-            try:
-                send_failure_notification(error_step, error_message)
-            except Exception:
-                pass  # Don't mask the original error
 
     return results
 

@@ -26,12 +26,11 @@ def _create_local_engine() -> Engine:
 
 
 def _create_cloud_engine() -> Engine:
-    """Create SQLAlchemy engine for the cloud PostgreSQL (Railway, or legacy Supabase)."""
-    url = settings.cloud_db_url or settings.supabase_db_url
-    if not url:
-        raise ValueError("cloud_db_url (or supabase_db_url) must be set for cloud mode")
+    """Create SQLAlchemy engine for the cloud PostgreSQL (Railway)."""
+    if not settings.cloud_db_url:
+        raise ValueError("cloud_db_url must be set for cloud mode")
     return create_engine(
-        url,
+        settings.cloud_db_url,
         echo=settings.debug,
         pool_pre_ping=True,
     )

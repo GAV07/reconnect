@@ -15,5 +15,5 @@ def get_local_engine() -> Engine:
 
 
 def get_cloud_engine() -> Engine:
-    """Always returns a Supabase PostgreSQL engine."""
+    """Always returns the cloud (Railway) PostgreSQL engine."""
     return _create_cloud_engine()

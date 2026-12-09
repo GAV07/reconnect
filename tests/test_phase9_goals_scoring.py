@@ -3,11 +3,10 @@
 Covers:
 - TestScoringPrompt: build_scoring_prompt() includes current_projects field
 - TestPullSyncGoals: pull_from_cloud() pulls user_profile goals from cloud
-- TestRescoreTrigger: pipeline rescore trigger batch-clears scored_at
 """
 
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch, call
+from datetime import datetime
+from unittest.mock import MagicMock
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +131,6 @@ class TestPullSyncGoals:
 
     def test_user_profile_goals_pulled(self):
         """pull_from_cloud() sets current_projects locally when cloud is newer."""
-        from src.sync import pull as pull_module
 
         cloud_ts = datetime(2026, 3, 12, 10, 0, 0)
         local_ts = datetime(2026, 3, 11, 8, 0, 0)  # older
@@ -236,149 +234,3 @@ class TestPullSyncGoals:
 # ---------------------------------------------------------------------------
 # TestRescoreTrigger
 # ---------------------------------------------------------------------------
-
-
-class TestRescoreTrigger:
-    """Tests for the rescore trigger check in run_daily_pipeline()."""
-
-    def _make_trigger(self, pref_value="2026-03-12T10:00:00"):
-        pref = MagicMock()
-        pref.pref_type = "rescore_trigger"
-        pref.pref_key = "goals_updated_at"
-        pref.pref_value = pref_value
-        return pref
-
-    def _make_stale_connection(self, conn_id="conn-1", scored_at=None):
-        conn = MagicMock()
-        conn.id = conn_id
-        conn.scored_at = scored_at or datetime(2026, 3, 11, 0, 0, 0)
-        return conn
-
-    def test_clears_scored_at_when_trigger_exists(self):
-        """When rescore_trigger exists, clears scored_at on contacts scored before the trigger."""
-        trigger_ts_str = "2026-03-12T10:00:00"
-        trigger_ts = datetime.fromisoformat(trigger_ts_str)
-        trigger = self._make_trigger(pref_value=trigger_ts_str)
-        stale_conns = [
-            self._make_stale_connection(f"conn-{i}", datetime(2026, 3, 11, 0, 0, 0))
-            for i in range(5)
-        ]
-
-        # Simulate the clearing logic
-        if trigger and trigger.pref_value:
-            ts = datetime.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-            stale = [c for c in stale_conns if c.scored_at and c.scored_at < ts]
-            for conn in stale:
-                conn.scored_at = None
-
-        for conn in stale_conns:
-            assert conn.scored_at is None
-
-    def test_batches_at_10_contacts(self):
-        """If 20 contacts need rescoring, only 10 are cleared per run."""
-        trigger_ts_str = "2026-03-12T10:00:00"
-        trigger = self._make_trigger(pref_value=trigger_ts_str)
-        # 20 stale contacts
-        all_stale = [
-            self._make_stale_connection(f"conn-{i}", datetime(2026, 3, 11, 0, 0, 0))
-            for i in range(20)
-        ]
-
-        cleared_count = 0
-        if trigger and trigger.pref_value:
-            ts = datetime.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-            stale = [c for c in all_stale if c.scored_at and c.scored_at < ts]
-            # Limit to 10 per batch
-            batch = stale[:10]
-            for conn in batch:
-                conn.scored_at = None
-                cleared_count += 1
-
-        assert cleared_count == 10
-        # First 10 cleared, last 10 still stale
-        for conn in all_stale[:10]:
-            assert conn.scored_at is None
-        for conn in all_stale[10:]:
-            assert conn.scored_at is not None
-
-    def test_deletes_trigger_when_all_rescored(self):
-        """When no more contacts have scored_at < trigger_ts, the trigger is deleted."""
-        trigger_ts_str = "2026-03-12T10:00:00"
-        trigger = self._make_trigger(pref_value=trigger_ts_str)
-        # All contacts have scored_at AFTER the trigger (already rescored)
-        fresh_conns = [
-            self._make_stale_connection(f"conn-{i}", datetime(2026, 3, 12, 12, 0, 0))
-            for i in range(5)
-        ]
-
-        deleted = False
-        if trigger and trigger.pref_value:
-            ts = datetime.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-            stale = [c for c in fresh_conns if c.scored_at and c.scored_at < ts]
-            if stale:
-                batch = stale[:10]
-                for conn in batch:
-                    conn.scored_at = None
-            else:
-                # All rescored — delete trigger
-                deleted = True
-
-        assert deleted is True
-
-    def test_keeps_trigger_when_more_remain(self):
-        """When contacts still need rescoring after batch, trigger row is preserved."""
-        trigger_ts_str = "2026-03-12T10:00:00"
-        trigger = self._make_trigger(pref_value=trigger_ts_str)
-        # 20 stale contacts — after batch of 10, 10 still remain
-        all_stale = [
-            self._make_stale_connection(f"conn-{i}", datetime(2026, 3, 11, 0, 0, 0))
-            for i in range(20)
-        ]
-
-        deleted = False
-        cleared_count = 0
-        if trigger and trigger.pref_value:
-            ts = datetime.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-            stale = [c for c in all_stale if c.scored_at and c.scored_at < ts]
-            if stale:
-                batch = stale[:10]
-                for conn in batch:
-                    conn.scored_at = None
-                    cleared_count += 1
-            else:
-                deleted = True
-
-        # 10 contacts cleared, but 10 remain — trigger should NOT be deleted
-        assert deleted is False
-        assert cleared_count == 10
-
-    def test_no_trigger_no_action(self):
-        """When no rescore_trigger row exists, no scored_at fields are cleared."""
-        trigger = None
-        conns = [
-            self._make_stale_connection(f"conn-{i}", datetime(2026, 3, 11, 0, 0, 0))
-            for i in range(5)
-        ]
-        original_scored_at = [c.scored_at for c in conns]
-
-        cleared_count = 0
-        if trigger and trigger.pref_value:
-            ts = datetime.fromisoformat(trigger.pref_value.replace("Z", "+00:00"))
-            stale = [c for c in conns if c.scored_at and c.scored_at < ts]
-            for conn in stale[:10]:
-                conn.scored_at = None
-                cleared_count += 1
-
-        assert cleared_count == 0
-        for i, conn in enumerate(conns):
-            assert conn.scored_at == original_scored_at[i]
-
-    def test_pipeline_has_rescore_trigger_step(self):
-        """daily_pipeline.py source contains rescore_trigger check logic."""
-        import inspect
-        from src.pipeline import daily_pipeline
-
-        source = inspect.getsource(daily_pipeline)
-        assert "rescore_trigger" in source, (
-            "daily_pipeline.py should contain rescore_trigger check"
-        )

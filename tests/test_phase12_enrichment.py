@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from src.database.models import Connection, get_enrichment_data
+from src.database.models import Connection
 from src.pipeline.enrichment_extractor import (
     _clean_headline,
     _normalize_industry,

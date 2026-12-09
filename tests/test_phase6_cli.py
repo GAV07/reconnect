@@ -5,12 +5,10 @@ Uses CliRunner to invoke commands without subprocess overhead.
 """
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 from click.testing import CliRunner
 
 from src.cli import main
@@ -20,15 +18,12 @@ from src.cli import main
 
 
 def test_help():
-    """reconnect --help exits 0 and lists all 5 command groups."""
+    """reconnect --help exits 0 and lists every command group."""
     runner = CliRunner()
     result = runner.invoke(main, ["--help"])
     assert result.exit_code == 0
-    assert "pipeline" in result.output
-    assert "queue" in result.output
-    assert "contacts" in result.output
-    assert "gmail" in result.output
-    assert "sync" in result.output
+    for group in ("pipeline", "queue", "contacts", "search", "sync"):
+        assert group in result.output
 
 
 # ── pipeline commands ─────────────────────────────────────────────────────────
@@ -168,35 +163,6 @@ def test_contacts_score():
 # ── gmail commands ────────────────────────────────────────────────────────────
 
 
-def test_gmail_auth(tmp_path):
-    """reconnect gmail auth <file> calls authorize_gmail_oauth() (test email skipped)."""
-    # Create a real temp file so click.Path(exists=True) passes
-    creds_file = tmp_path / "credentials.json"
-    creds_file.write_text('{"installed": {}}')
-
-    runner = CliRunner()
-    with patch("src.database.engine.init_db"), \
-         patch("src.integrations.gmail.authorize_gmail_oauth") as mock_auth, \
-         patch("click.confirm", return_value=False):
-        result = runner.invoke(main, ["gmail", "auth", str(creds_file)])
-
-    assert result.exit_code == 0
-    mock_auth.assert_called_once_with(str(creds_file))
-
-
-def test_gmail_status():
-    """reconnect gmail status calls is_oauth_configured() and is_gmail_configured()."""
-    runner = CliRunner()
-    with patch("src.integrations.gmail.is_oauth_configured", return_value=True) as mock_oauth, \
-         patch("src.integrations.gmail.is_gmail_configured", return_value=False) as mock_app:
-        result = runner.invoke(main, ["gmail", "status"])
-    assert result.exit_code == 0
-    mock_oauth.assert_called_once()
-    mock_app.assert_called_once()
-    assert "yes" in result.output  # OAuth configured
-    assert "no" in result.output   # App Password not configured
-
-
 # ── sync commands ─────────────────────────────────────────────────────────────
 
 
@@ -256,7 +222,7 @@ def test_no_streamlit_imports():
     result = subprocess.run(
         ["grep", "-r", "streamlit", "src/"],
         capture_output=True, text=True,
-        cwd="/Users/gavin/Developer/reconnect"
+        cwd=Path(__file__).parent.parent,
     )
     assert result.returncode != 0, f"Found streamlit references:\n{result.stdout}"
 
@@ -266,27 +232,24 @@ def test_no_plotly_imports():
     result = subprocess.run(
         ["grep", "-r", "plotly", "src/"],
         capture_output=True, text=True,
-        cwd="/Users/gavin/Developer/reconnect"
+        cwd=Path(__file__).parent.parent,
     )
     assert result.returncode != 0, f"Found plotly references:\n{result.stdout}"
 
 
 def test_ui_deleted():
     """CLI-02: src/ui/ directory does not exist."""
-    assert not os.path.exists("/Users/gavin/Developer/reconnect/src/ui"), "src/ui/ still exists"
+    assert not (Path(__file__).parent.parent / "src" / "ui").exists(), "src/ui/ still exists"
 
 
 def test_scripts_deleted():
     """CLI-02: scripts/ directory does not exist."""
-    assert not os.path.exists("/Users/gavin/Developer/reconnect/scripts"), "scripts/ still exists"
+    assert not (Path(__file__).parent.parent / "scripts").exists(), "scripts/ still exists"
 
 
 def test_launchagent_uses_cli():
-    """CLI-02: LaunchAgent plist calls reconnect CLI binary directly."""
-    plist_path = os.path.expanduser(
-        "~/Library/LaunchAgents/com.reconnect.daily-pipeline.plist"
-    )
-    with open(plist_path) as f:
-        content = f.read()
+    """CLI-02: the LaunchAgent template calls the reconnect CLI binary directly."""
+    plist_path = Path(__file__).parent.parent / "com.reconnect.daily-pipeline.plist.template"
+    content = plist_path.read_text()
     assert ".venv/bin/reconnect" in content, "LaunchAgent not updated to CLI binary"
     assert "run_scheduled.sh" not in content, "LaunchAgent still references old shell script"

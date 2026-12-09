@@ -138,7 +138,7 @@ class Connection(SQLModel, table=True):
     endorsement_count: int = Field(default=0)
     has_recommendation: bool = Field(default=False)
 
-    # User priority and data completeness (PWA overhaul)
+    # User priority and data completeness
     user_priority: Optional[str] = None  # "always" | "never" | NULL
     data_completeness_score: Optional[float] = None  # 0-100
     missing_data_fields: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
@@ -320,28 +320,6 @@ class ImportBatch(SQLModel, table=True):
     completed_at: Optional[datetime] = None
 
 
-class GmailCredentials(SQLModel, table=True):
-    """
-    OAuth tokens for Gmail integration.
-    Single row table for the app user.
-    """
-
-    __tablename__ = "gmail_credentials"
-
-    id: int = Field(default=1, primary_key=True)
-
-    access_token: Optional[str] = Field(default=None, sa_column=Column(Text))
-    refresh_token: Optional[str] = Field(default=None, sa_column=Column(Text))
-    token_uri: str = "https://oauth2.googleapis.com/token"
-    client_id: Optional[str] = None
-    client_secret: Optional[str] = None
-    scopes: Optional[list[str]] = Field(default=None, sa_column=Column(JSON))
-
-    expiry: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: Optional[datetime] = None
-
-
 class SyncMetadata(SQLModel, table=True):
     """
     Singleton table to track cloud sync state.
@@ -389,39 +367,6 @@ class PipelineRun(SQLModel, table=True):
     completed_at: Optional[datetime] = None
 
 
-class ActionToken(SQLModel, table=True):
-    """One-time-use tokens for email action links."""
-
-    __tablename__ = "action_tokens"
-
-    token: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
-    action: str  # "approve", "skip", "snooze", "feedback"
-    queue_item_id: Optional[int] = Field(default=None, foreign_key="outreach_queue.id")
-    connection_id: Optional[str] = Field(default=None, foreign_key="connections.id")
-    payload: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
-    used: bool = Field(default=False)
-    used_at: Optional[datetime] = None
-    expires_at: datetime
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-
-
-class UserFeedback(SQLModel, table=True):
-    """User feedback signals for learning from behavior."""
-
-    __tablename__ = "user_feedback"
-
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
-    connection_id: Optional[str] = Field(default=None, foreign_key="connections.id")
-    queue_item_id: Optional[int] = Field(default=None, foreign_key="outreach_queue.id")
-    feedback_type: str  # "suggestion_quality", "outcome", "preference", "digest_rating"
-    rating: Optional[int] = None  # 1-5
-    text: Optional[str] = Field(default=None, sa_column=Column(Text))
-    extra_data: Optional[dict[str, Any]] = Field(
-        default=None, sa_column=Column("metadata", JSON)
-    )  # Maps to "metadata" column in DB but avoids SQLAlchemy reserved name
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-
-
 class UserPreference(SQLModel, table=True):
     """User preferences for scoring and suggestions."""
 
@@ -432,15 +377,4 @@ class UserPreference(SQLModel, table=True):
     pref_key: str
     pref_value: Optional[str] = None
     is_active: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-
-
-class DashboardSnapshot(SQLModel, table=True):
-    """Pipeline-computed dashboard data pushed to Supabase for PWA access."""
-
-    __tablename__ = "dashboard_snapshots"
-
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()), primary_key=True)
-    snapshot_type: str  # "daily", "weekly"
-    snapshot_data: dict[str, Any] = Field(sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=datetime.utcnow)

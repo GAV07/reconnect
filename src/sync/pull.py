@@ -1,4 +1,4 @@
-"""Pull user actions from Supabase cloud DB back to local SQLite."""
+"""Pull edits made in the cloud DB (Railway) back to local SQLite."""
 
 import logging
 from datetime import datetime
@@ -13,7 +13,6 @@ from src.database.models import (
     OutreachLog,
     OutreachQueueItem,
     SyncMetadata,
-    UserFeedback,
     UserPreference,
     UserProfile,
 )
@@ -33,12 +32,13 @@ def _get_sync_metadata(session: Session) -> SyncMetadata:
 
 
 def pull_from_cloud() -> dict[str, Any]:
-    """Pull user review actions from Supabase cloud back to local SQLite.
+    """Pull edits made in the cloud DB back to local SQLite.
 
     Syncs:
     - OutreachQueueItem status changes (approved/skipped/sent) and message edits
-    - Connection.last_contacted_at updates
-    - OutreachLog entries created from cloud sends
+    - Connection.last_contacted_at, priority, signal and cadence updates
+    - Pipeline stage/role/notes edited in the cloud (e.g. via the MCP connector)
+    - OutreachLog entries, preferences, contact signals and notes created in the cloud
 
     Conflict resolution: cloud wins for review actions, most-recent-wins for timestamps.
 
@@ -53,7 +53,6 @@ def pull_from_cloud() -> dict[str, Any]:
         "contacts_updated": 0,
         "pipeline_updated": 0,
         "outreach_logs_pulled": 0,
-        "feedback_pulled": 0,
         "preferences_pulled": 0,
         "contact_signals_pulled": 0,
         "contact_notes_pulled": 0,
@@ -140,26 +139,7 @@ def pull_from_cloud() -> dict[str, Any]:
             for conn in cloud_session.exec(pipeline_query).all()
         ]
 
-        # 4. Pull UserFeedback entries created on cloud (e.g., via Edge Functions)
-        feedback_query = select(UserFeedback)
-        if last_pull_at:
-            feedback_query = feedback_query.where(UserFeedback.created_at > last_pull_at)
-        cloud_feedback = cloud_session.exec(feedback_query).all()
-
-        feedback_data = []
-        for fb in cloud_feedback:
-            feedback_data.append({
-                "id": fb.id,
-                "connection_id": fb.connection_id,
-                "queue_item_id": fb.queue_item_id,
-                "feedback_type": fb.feedback_type,
-                "rating": fb.rating,
-                "text": fb.text,
-                "extra_data": fb.extra_data,
-                "created_at": fb.created_at,
-            })
-
-        # 5. Pull UserPreference changes from cloud
+        # 4. Pull UserPreference changes from cloud
         pref_query = select(UserPreference)
         if last_pull_at:
             pref_query = pref_query.where(UserPreference.created_at > last_pull_at)
@@ -176,7 +156,7 @@ def pull_from_cloud() -> dict[str, Any]:
                 "created_at": pref.created_at,
             })
 
-        # 6. Pull ContactSignal records from cloud
+        # 5. Pull ContactSignal records from cloud
         signal_query = select(ContactSignal)
         if last_pull_at:
             signal_query = signal_query.where(ContactSignal.assigned_at > last_pull_at)
@@ -194,7 +174,7 @@ def pull_from_cloud() -> dict[str, Any]:
             for s in cloud_signals
         ]
 
-        # 7. Pull ContactNote records from cloud
+        # 6. Pull ContactNote records from cloud
         note_query = select(ContactNote)
         if last_pull_at:
             note_query = note_query.where(ContactNote.created_at > last_pull_at)
@@ -211,7 +191,7 @@ def pull_from_cloud() -> dict[str, Any]:
             for n in cloud_notes
         ]
 
-        # 8. Pull UserProfile goals fields from cloud
+        # 7. Pull UserProfile goals fields from cloud
         profile_data = None
         cloud_profile = cloud_session.get(UserProfile, 1)
         if cloud_profile:
@@ -256,12 +236,12 @@ def pull_from_cloud() -> dict[str, Any]:
                     if local_ts is None or (cloud_ts and cloud_ts > local_ts):
                         local_conn.last_contacted_at = cloud_ts
                         updated = True
-                    # user_priority: cloud wins (set by Edge Functions)
+                    # user_priority: cloud wins
                     cloud_priority = contact_data.get("user_priority")
                     if cloud_priority and cloud_priority != local_conn.user_priority:
                         local_conn.user_priority = cloud_priority
                         updated = True
-                    # latest_signal: cloud wins (assigned by PWA user)
+                    # latest_signal: cloud wins
                     cloud_signal = contact_data.get("latest_signal")
                     if cloud_signal and cloud_signal != local_conn.latest_signal:
                         local_conn.latest_signal = cloud_signal
@@ -287,14 +267,6 @@ def pull_from_cloud() -> dict[str, Any]:
                             setattr(local_conn, field, value)
                     local_session.add(local_conn)
                     stats["pipeline_updated"] += 1
-
-            # Apply feedback entries (insert if not exists)
-            for fb_data in feedback_data:
-                existing = local_session.get(UserFeedback, fb_data["id"])
-                if not existing:
-                    fb_obj = UserFeedback(**fb_data)
-                    local_session.add(fb_obj)
-                    stats["feedback_pulled"] += 1
 
             # Apply preference entries (insert if not exists)
             for pref_data_item in pref_data:
@@ -343,7 +315,7 @@ def pull_from_cloud() -> dict[str, Any]:
                 stats["queue_items_updated"]
                 + stats["outreach_logs_pulled"]
                 + stats["contacts_updated"]
-                + stats["feedback_pulled"]
+                + stats["pipeline_updated"]
                 + stats["preferences_pulled"]
                 + stats["contact_signals_pulled"]
                 + stats["contact_notes_pulled"]
@@ -358,9 +330,9 @@ def pull_from_cloud() -> dict[str, Any]:
             raise
 
     logger.info(
-        "Pull complete: %d queue items, %d logs, %d contacts, %d feedback, %d preferences, %d signals, %d notes",
+        "Pull complete: %d queue items, %d logs, %d contacts, %d pipeline, %d preferences, %d signals, %d notes",
         stats["queue_items_updated"], stats["outreach_logs_pulled"], stats["contacts_updated"],
-        stats["feedback_pulled"], stats["preferences_pulled"],
+        stats["pipeline_updated"], stats["preferences_pulled"],
         stats["contact_signals_pulled"], stats["contact_notes_pulled"],
     )
     return stats

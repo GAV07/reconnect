@@ -7,8 +7,8 @@ Usage:
     reconnect queue reset
     reconnect contacts import <csv_file>
     reconnect contacts score
-    reconnect gmail auth <client_secrets>
-    reconnect gmail status
+    reconnect search embed [--force]
+    reconnect sync bootstrap
     reconnect sync push
     reconnect sync pull
 """
@@ -72,29 +72,29 @@ def _print_pipeline_results(results: dict) -> None:
     """Format and print pipeline results to stdout."""
     if "import" in results:
         imp = results["import"]
-        print(f"\n[Import]")
+        print("\n[Import]")
         print(f"  Imported: {imp.get('imported', 0)} new contacts")
         print(f"  Updated: {imp.get('updated', 0)} existing contacts")
 
     if "prescore" in results:
         ps = results["prescore"]
-        print(f"\n[Pre-scoring]")
+        print("\n[Pre-scoring]")
         print(f"  Scored: {ps.get('scored', 0)} contacts")
 
     if "enrich" in results:
         en = results["enrich"]
-        print(f"\n[Enrichment]")
+        print("\n[Enrichment]")
         print(f"  Success: {en.get('success', 0)}")
         print(f"  Failed: {en.get('failed', 0)}")
 
     if "score" in results:
         sc = results["score"]
-        print(f"\n[Full Scoring]")
+        print("\n[Full Scoring]")
         print(f"  Scored: {sc.get('scored', 0)}")
 
     if "queue" in results:
         q = results["queue"]
-        print(f"\n[Queue Generation]")
+        print("\n[Queue Generation]")
         print(f"  Added: {q.get('added', 0)}")
         print(f"  Excluded: {q.get('excluded', 0)}")
 
@@ -157,7 +157,7 @@ def contacts_import(csv_file):
 
     init_db()
     result = import_linkedin_csv(Path(csv_file))
-    print(f"\n[Import]")
+    print("\n[Import]")
     print(f"  Imported: {result.imported}")
     print(f"  Updated: {result.updated}")
     print(f"  Skipped: {result.skipped}")
@@ -171,7 +171,7 @@ def contacts_score():
 
     init_db()
     result = rescore_missing_dimensions()
-    print(f"\n[Scoring]")
+    print("\n[Scoring]")
     print(f"  Rescored: {result.get('rescored', 0)}")
     print(f"  Failed: {result.get('failed', 0)}")
 
@@ -219,7 +219,7 @@ def contacts_stats(show_enrichment):
                 .where(Connection.reconnect_score.isnot(None))
             ).one()
 
-        print(f"\n[Contact Stats]")
+        print("\n[Contact Stats]")
         print(f"  Total:    {total}")
         print(f"  Enriched: {enriched}")
         print(f"  Scored:   {scored}")
@@ -270,69 +270,13 @@ def search_embed(force):
     print("[Search] Generating profile text and embeddings...")
     result = generate_embeddings(force=force)
 
-    print(f"\n[Search] Results:")
+    print("\n[Search] Results:")
     print(f"  Profile texts generated: {result['profile_texts_generated']}")
     print(f"  Embeddings generated:    {result['embeddings_generated']}")
     print(f"  Errors:                  {result['errors']}")
 
     if result['embeddings_generated'] > 0:
         print("\n[Search] Run 'reconnect sync push' to sync embeddings to cloud.")
-
-
-# ── gmail ─────────────────────────────────────────────────────────────────────
-
-
-@main.group()
-def gmail():
-    """Gmail OAuth operations."""
-    pass
-
-
-@gmail.command("auth")
-@click.argument("client_secrets", type=click.Path(exists=True))
-def gmail_auth(client_secrets):
-    """Authorize Gmail OAuth. Requires credentials.json from GCP Console."""
-    from src.database.engine import init_db
-    from src.integrations.gmail import authorize_gmail_oauth
-
-    init_db()
-    print("Opening browser for Google authorization...")
-    authorize_gmail_oauth(client_secrets)
-    print("Authorization successful! Token stored locally.")
-
-    if click.confirm("Send a test email to verify?"):
-        _send_test_email()
-
-
-def _send_test_email():
-    """Send a test email via Gmail OAuth to verify auth works."""
-    from src.integrations.gmail import get_user_email, oauth_send_html_email
-
-    email = get_user_email() or click.prompt("Enter recipient email")
-    try:
-        oauth_send_html_email(
-            email,
-            "Reconnect test email",
-            "<p>Gmail OAuth is configured correctly.</p>",
-        )
-        print(f"Test email sent to {email}.")
-    except Exception as e:
-        print(f"Test email failed: {e}")
-
-
-@gmail.command("status")
-def gmail_status():
-    """Check Gmail OAuth configuration status."""
-    from src.integrations.gmail import is_gmail_configured, is_oauth_configured
-
-    oauth_ok = is_oauth_configured()
-    app_pw_ok = is_gmail_configured()
-
-    print("\n[Gmail Status]")
-    print(f"  OAuth configured: {'yes' if oauth_ok else 'no'}")
-    print(f"  App Password configured: {'yes' if app_pw_ok else 'no'}")
-    if not oauth_ok and not app_pw_ok:
-        print("  Run 'reconnect gmail auth <credentials.json>' to configure OAuth.")
 
 
 # ── sync ──────────────────────────────────────────────────────────────────────

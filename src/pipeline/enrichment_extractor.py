@@ -12,6 +12,32 @@ if TYPE_CHECKING:
     from src.database.models import Connection
 
 # ---------------------------------------------------------------------------
+# Seniority classification
+# ---------------------------------------------------------------------------
+
+EXECUTIVE_KEYWORDS = ["ceo", "cto", "coo", "cfo", "founder", "president", "owner", "partner"]
+SENIOR_KEYWORDS = ["vp", "vice president", "director", "head of", "senior", "lead", "staff", "principal", "chief"]
+MID_KEYWORDS = ["manager", "analyst", "specialist", "consultant", "engineer", "developer", "designer", "product"]
+
+
+def _classify_seniority(role: str) -> str:
+    """Classify a role title into a seniority tier.
+
+    Order matters: executive first, then senior, then mid-level, so "Senior
+    Director" is Senior-or-above via "director" and "Principal Engineer" is Senior
+    via "principal". Approximate, for directional insight only.
+    """
+    role_lower = (role or "").lower()
+    if any(kw in role_lower for kw in EXECUTIVE_KEYWORDS):
+        return "Executive"
+    if any(kw in role_lower for kw in SENIOR_KEYWORDS):
+        return "Senior"
+    if any(kw in role_lower for kw in MID_KEYWORDS):
+        return "Mid-level"
+    return "Unknown"
+
+
+# ---------------------------------------------------------------------------
 # Industry normalization
 # ---------------------------------------------------------------------------
 
@@ -119,8 +145,6 @@ def extract_enrichment_fields(
         data: Unwrapped enrichment dict (already passed through get_enrichment_data())
         overwrite: If True, overwrite existing non-NULL values. If False, only set NULL fields.
     """
-    from src.services.dashboard_service import _classify_seniority
-
     # enriched_industry — dual-key pattern (RapidAPI vs Apify)
     industry = data.get("company_industry") or data.get("companyIndustry")
     if industry and (overwrite or connection.enriched_industry is None):

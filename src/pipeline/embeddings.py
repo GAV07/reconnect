@@ -119,7 +119,7 @@ def _call_openai_embeddings(texts: list[str]) -> list[list[float]]:
 def _format_pgvector(embedding: list[float]) -> str:
     """Format embedding as pgvector string literal for SQLite storage.
 
-    The actual vector format for Supabase is handled during sync.
+    Stored as text locally; the cloud DB keeps it in a pgvector column.
     For SQLite we store as JSON string.
     """
     return json.dumps(embedding)

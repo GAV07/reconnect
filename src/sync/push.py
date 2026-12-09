@@ -1,4 +1,4 @@
-"""Push local pipeline results to Supabase cloud DB."""
+"""Push local pipeline results to the cloud DB (Railway Postgres)."""
 
 import logging
 from datetime import datetime
@@ -8,17 +8,14 @@ from sqlmodel import Session, SQLModel, select
 
 from src.database.engine import init_db
 from src.database.models import (
-    ActionToken,
     Connection,
     ContactNote,
     ContactSignal,
-    DashboardSnapshot,
     EngagementSignal,
     OutreachLog,
     OutreachQueueItem,
     SyncMetadata,
     UserContent,
-    UserFeedback,
     UserPreference,
     UserProfile,
 )
@@ -42,7 +39,7 @@ CONNECTION_SYNC_FIELDS = [
     # Engagement fields
     "engagement_score", "last_engagement_date", "engagement_direction",
     "endorsement_count", "has_recommendation",
-    # PWA overhaul fields
+    # Priority and data completeness
     "user_priority", "data_completeness_score", "missing_data_fields",
     # Signal foundation fields (Phase 7)
     "latest_signal", "cadence_due_at",
@@ -119,7 +116,7 @@ def _record_to_dict(record: SQLModel, fields: Optional[list[str]] = None) -> dic
 
 
 def push_to_cloud() -> dict[str, Any]:
-    """Push finished pipeline results from local SQLite to Supabase cloud.
+    """Push finished pipeline results from local SQLite to the cloud DB.
 
     Returns:
         Dict with sync stats: connections, queue_items, outreach_logs, etc.
@@ -137,10 +134,7 @@ def push_to_cloud() -> dict[str, Any]:
         "outreach_logs": 0,
         "engagement_signals": 0,
         "user_content": 0,
-        "action_tokens": 0,
-        "user_feedback": 0,
         "user_preferences": 0,
-        "dashboard_snapshots": 0,
         "contact_signals": 0,
         "contact_notes": 0,
     }
@@ -217,9 +211,7 @@ def push_to_cloud() -> dict[str, Any]:
                     _upsert_record(cloud_session, OutreachLog, data)
                     stats["outreach_logs"] += 1
 
-            # 5. GmailCredentials removed -- OAuth tokens stay local only (security)
-
-            # 6. Push EngagementSignals
+            # 5. Push EngagementSignals
             with Session(local_engine, expire_on_commit=False) as local_session:
                 query = select(EngagementSignal)
                 if last_push_at:
@@ -231,7 +223,7 @@ def push_to_cloud() -> dict[str, Any]:
                     _upsert_record(cloud_session, EngagementSignal, data)
                     stats["engagement_signals"] += 1
 
-            # 7. Push UserContent
+            # 6. Push UserContent
             with Session(local_engine, expire_on_commit=False) as local_session:
                 query = select(UserContent)
                 if last_push_at:
@@ -243,19 +235,7 @@ def push_to_cloud() -> dict[str, Any]:
                     _upsert_record(cloud_session, UserContent, data)
                     stats["user_content"] += 1
 
-            # 8. Push ActionTokens (new, unexpired)
-            with Session(local_engine, expire_on_commit=False) as local_session:
-                query = select(ActionToken)
-                if last_push_at:
-                    query = query.where(ActionToken.created_at > last_push_at)
-                tokens = local_session.exec(query).all()
-
-                for token in tokens:
-                    data = _record_to_dict(token)
-                    _upsert_record(cloud_session, ActionToken, data, pk_field="token")
-                    stats["action_tokens"] += 1
-
-            # 9. Push UserPreferences
+            # 7. Push UserPreferences
             with Session(local_engine, expire_on_commit=False) as local_session:
                 query = select(UserPreference)
                 if last_push_at:
@@ -267,19 +247,7 @@ def push_to_cloud() -> dict[str, Any]:
                     _upsert_record(cloud_session, UserPreference, data)
                     stats["user_preferences"] += 1
 
-            # 10. Push DashboardSnapshots
-            with Session(local_engine, expire_on_commit=False) as local_session:
-                query = select(DashboardSnapshot)
-                if last_push_at:
-                    query = query.where(DashboardSnapshot.created_at > last_push_at)
-                snapshots = local_session.exec(query).all()
-
-                for snapshot in snapshots:
-                    data = _record_to_dict(snapshot)
-                    _upsert_record(cloud_session, DashboardSnapshot, data)
-                    stats["dashboard_snapshots"] += 1
-
-            # 11. Push ContactSignals (immutable once written)
+            # 8. Push ContactSignals (immutable once written)
             with Session(local_engine, expire_on_commit=False) as local_session:
                 query = select(ContactSignal)
                 if last_push_at:
@@ -291,7 +259,7 @@ def push_to_cloud() -> dict[str, Any]:
                     _upsert_record(cloud_session, ContactSignal, data)
                     stats["contact_signals"] += 1
 
-            # 12. Push ContactNotes
+            # 9. Push ContactNotes
             with Session(local_engine, expire_on_commit=False) as local_session:
                 query = select(ContactNote)
                 if last_push_at:

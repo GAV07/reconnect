@@ -19,11 +19,9 @@ from src.sync.engines import get_cloud_engine, get_local_engine
 
 logger = logging.getLogger(__name__)
 
-# OAuth tokens stay local only, same as push.py
-SKIP_TABLES = {"gmail_credentials"}
 CHUNK_SIZE = 500
 
-# Same index and function as supabase/migrations/20260518000000_semantic_search.sql
+# pgvector column, HNSW index and search function (the MCP connector queries the column directly)
 SEMANTIC_SEARCH_SQL = [
     """
     ALTER TABLE connections
@@ -71,7 +69,7 @@ SEMANTIC_SEARCH_SQL = [
 
 
 def bootstrap_cloud() -> dict[str, int]:
-    """Copy every local table (except gmail_credentials) into the cloud DB.
+    """Copy every local table into the cloud DB.
 
     Refuses to run if any cloud table already has rows.
 
@@ -90,7 +88,7 @@ def bootstrap_cloud() -> dict[str, int]:
 
     init_db(target_engine=cloud_engine)
 
-    tables = [t for t in SQLModel.metadata.sorted_tables if t.name not in SKIP_TABLES]
+    tables = list(SQLModel.metadata.sorted_tables)
     copied: dict[str, int] = {}
 
     with local_engine.connect() as src, cloud_engine.begin() as dst:
